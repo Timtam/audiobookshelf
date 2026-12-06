@@ -11,8 +11,12 @@ const Database = require('../../server/Database')
 const MigrationManager = require('../../server/managers/MigrationManager')
 
 describe('Database', () => {
+  // The tests set these themselves. Afterwards they get the value of the environment back, which other tests rely on
+  const envVariables = ['SQLITE_JOURNAL_MODE', 'SQLITE_CACHE_SIZE', 'NUSQLITE3_PATH']
+
   let tempDir = null
   let originalConfigPath = null
+  let originalEnv = null
 
   const getPragma = async (name, queryOptions = {}) => {
     const [[result]] = await Database.sequelize.query(`PRAGMA ${name}`, { ...queryOptions })
@@ -25,6 +29,12 @@ describe('Database', () => {
     global.ConfigPath = tempDir
     Database.dbPath = Path.join(tempDir, 'absdatabase.sqlite')
 
+    originalEnv = {}
+    for (const envVariable of envVariables) {
+      originalEnv[envVariable] = process.env[envVariable]
+      delete process.env[envVariable]
+    }
+
     sinon.stub(Logger, 'info')
     sinon.stub(Logger, 'debug')
   })
@@ -32,9 +42,10 @@ describe('Database', () => {
   afterEach(async () => {
     sinon.restore()
     global.ConfigPath = originalConfigPath
-    delete process.env.SQLITE_JOURNAL_MODE
-    delete process.env.SQLITE_CACHE_SIZE
-    delete process.env.NUSQLITE3_PATH
+    for (const envVariable of envVariables) {
+      if (originalEnv[envVariable] === undefined) delete process.env[envVariable]
+      else process.env[envVariable] = originalEnv[envVariable]
+    }
 
     await Database.sequelize.close()
     Database.readQueryOptions = {}
