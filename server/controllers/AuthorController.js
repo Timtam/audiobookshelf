@@ -10,11 +10,24 @@ const CacheManager = require('../managers/CacheManager')
 const CoverManager = require('../managers/CoverManager')
 const AuthorFinder = require('../finders/AuthorFinder')
 
-const { reqSupportsWebp, isValidASIN, clampPositiveInt } = require('../utils/index')
+const { reqSupportsWebp, isValidASIN, clampPositiveInt, isUUID } = require('../utils/index')
+const htmlSanitizer = require('../utils/htmlSanitizer')
 
 const naturalSort = createNewSortInstance({
   comparer: new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare
 })
+
+/**
+ * @param {string} description
+ * @returns {string|null}
+ */
+function sanitizeAuthorDescription(description) {
+  const sanitizedDescription = htmlSanitizer.sanitize(description)
+  if (sanitizedDescription !== description) {
+    Logger.debug(`[AuthorController] Sanitized description from "${description}" to "${sanitizedDescription}"`)
+  }
+  return sanitizedDescription || null
+}
 
 /**
  * @typedef RequestUserObject
@@ -101,6 +114,10 @@ class AuthorController {
         payload[key] = req.body[key]
       }
     }
+    if (payload.description) {
+      payload.description = sanitizeAuthorDescription(payload.description)
+    }
+
     if (!Object.keys(payload).length) {
       Logger.error(`[AuthorController] Invalid request payload. No valid keys found`, req.body)
       return res.status(400).send('Invalid request payload. No valid keys found')
@@ -159,13 +176,13 @@ class AuthorController {
       // Remove old author
       const oldAuthorJSON = req.author.toOldJSON()
       await req.author.destroy()
-      SocketAuthority.emitter('author_removed', oldAuthorJSON)
+      SocketAuthority.libraryEmitter('author_removed', oldAuthorJSON, oldAuthorJSON.libraryId)
       // Update filter data
       Database.removeAuthorFromFilterData(oldAuthorJSON.libraryId, oldAuthorJSON.id)
 
       // Send updated num books for merged author
       const numBooks = await Database.bookAuthorModel.getCountForAuthor(existingAuthor.id)
-      SocketAuthority.emitter('author_updated', existingAuthor.toOldJSONExpanded(numBooks))
+      SocketAuthority.libraryEmitter('author_updated', existingAuthor.toOldJSONExpanded(numBooks), existingAuthor.libraryId)
 
       res.json({
         author: existingAuthor.toOldJSON(),
@@ -214,7 +231,7 @@ class AuthorController {
         numBooksForAuthor = await Database.bookAuthorModel.getCountForAuthor(req.author.id)
       }
 
-      SocketAuthority.emitter('author_updated', req.author.toOldJSONExpanded(numBooksForAuthor))
+      SocketAuthority.libraryEmitter('author_updated', req.author.toOldJSONExpanded(numBooksForAuthor), req.author.libraryId)
     }
 
     res.json({
@@ -249,7 +266,7 @@ class AuthorController {
       await libraryItem.saveMetadataFile()
     }
 
-    SocketAuthority.emitter('author_removed', req.author.toOldJSON())
+    SocketAuthority.libraryEmitter('author_removed', req.author.toOldJSON(), req.author.libraryId)
 
     // Update filter data
     Database.removeAuthorFromFilterData(req.author.libraryId, req.author.id)
@@ -297,7 +314,7 @@ class AuthorController {
     await req.author.save()
 
     const numBooks = await Database.bookAuthorModel.getCountForAuthor(req.author.id)
-    SocketAuthority.emitter('author_updated', req.author.toOldJSONExpanded(numBooks))
+    SocketAuthority.libraryEmitter('author_updated', req.author.toOldJSONExpanded(numBooks), req.author.libraryId)
     res.json({
       author: req.author.toOldJSON()
     })
@@ -322,7 +339,7 @@ class AuthorController {
     await req.author.save()
 
     const numBooks = await Database.bookAuthorModel.getCountForAuthor(req.author.id)
-    SocketAuthority.emitter('author_updated', req.author.toOldJSONExpanded(numBooks))
+    SocketAuthority.libraryEmitter('author_updated', req.author.toOldJSONExpanded(numBooks), req.author.libraryId)
     res.json({
       author: req.author.toOldJSON()
     })
@@ -364,16 +381,19 @@ class AuthorController {
       }
     }
 
-    if (authorData.description && req.author.description !== authorData.description) {
-      req.author.description = authorData.description
-      hasUpdates = true
+    if (authorData.description) {
+      const description = sanitizeAuthorDescription(authorData.description)
+      if (req.author.description !== description) {
+        req.author.description = description
+        hasUpdates = true
+      }
     }
 
     if (hasUpdates) {
       await req.author.save()
 
       const numBooks = await Database.bookAuthorModel.getCountForAuthor(req.author.id)
-      SocketAuthority.emitter('author_updated', req.author.toOldJSONExpanded(numBooks))
+      SocketAuthority.libraryEmitter('author_updated', req.author.toOldJSONExpanded(numBooks), req.author.libraryId)
     }
 
     res.json({
@@ -394,6 +414,9 @@ class AuthorController {
     } = req
 
     const authorId = req.params.id
+    if (!isUUID(authorId)) {
+      return res.sendStatus(400)
+    }
 
     if (raw) {
       const author = await Database.authorModel.findByPk(authorId)

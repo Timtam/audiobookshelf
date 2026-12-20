@@ -22,6 +22,7 @@ class Auth {
 
     /** @type {import('express-rate-limit').RateLimitRequestHandler} */
     this.authRateLimiter = RateLimiterFactory.getAuthRateLimiter()
+    this.passwordChangeRateLimiter = RateLimiterFactory.getPasswordChangeRateLimiter()
 
     this.tokenManager = new TokenManager()
     this.localAuthStrategy = new LocalAuthStrategy()
@@ -60,18 +61,6 @@ class Auth {
    */
   isAuthenticated(req, res, next) {
     return passport.authenticate('jwt', { session: false })(req, res, next)
-  }
-
-  /**
-   * Function to generate a jwt token for a given user
-   * TODO: Old method with no expiration
-   * @deprecated
-   *
-   * @param {{ id:string, username:string }} user
-   * @returns {string}
-   */
-  generateAccessToken(user) {
-    return this.tokenManager.generateAccessToken(user)
   }
 
   /**
@@ -269,10 +258,8 @@ class Auth {
     } else {
       // UI request -> check if we have a callback url
       if (req.cookies.auth_cb) {
-        let stateQuery = req.cookies.auth_state ? `&state=${req.cookies.auth_state}` : ''
-        // UI request -> redirect to auth_cb url and send the jwt token as parameter
-        // TODO: Temporarily continue sending the old token as setToken
-        res.redirect(302, `${req.cookies.auth_cb}?setToken=${userResponse.user.token}&accessToken=${userResponse.user.accessToken}${stateQuery}`)
+        const stateQuery = req.cookies.auth_state ? `&state=${req.cookies.auth_state}` : ''
+        res.redirect(302, `${req.cookies.auth_cb}?accessToken=${userResponse.user.accessToken}${stateQuery}`)
       } else {
         Logger.error('[Auth] No callback or already expired')
         res.redirect(`/login?error=${encodeURIComponent('No callback or already expired')}&autoLaunch=0`)
@@ -328,7 +315,7 @@ class Auth {
     })
 
     // Refresh token route
-    router.post('/auth/refresh', this.authRateLimiter, async (req, res) => {
+    router.post('/auth/refresh', async (req, res) => {
       let refreshToken = req.cookies.refresh_token
 
       // If x-refresh-token header is present, use it instead of the cookie
@@ -359,7 +346,7 @@ class Auth {
     })
 
     // openid strategy login route (this redirects to the configured openid login provider)
-    router.get('/auth/openid', this.authRateLimiter, (req, res) => {
+    router.get('/auth/openid', (req, res) => {
       const authorizationUrlResponse = this.oidcAuthStrategy.getAuthorizationUrl(req)
 
       if (authorizationUrlResponse.error) {
@@ -377,12 +364,11 @@ class Auth {
 
     // This will be the oauth2 callback route for mobile clients
     // It will redirect to an app-link like audiobookshelf://oauth
-    router.get('/auth/openid/mobile-redirect', this.authRateLimiter, (req, res) => this.oidcAuthStrategy.handleMobileRedirect(req, res))
+    router.get('/auth/openid/mobile-redirect', (req, res) => this.oidcAuthStrategy.handleMobileRedirect(req, res))
 
     // openid strategy callback route (this receives the token from the configured openid login provider)
     router.get(
       '/auth/openid/callback',
-      this.authRateLimiter,
       (req, res, next) => {
         const sessionKey = this.oidcAuthStrategy.getStrategy()._key
 
@@ -461,7 +447,7 @@ class Auth {
      *
      * @example /auth/openid/config?issuer=http://192.168.1.66:9000/application/o/audiobookshelf/
      */
-    router.get('/auth/openid/config', this.authRateLimiter, this.isAuthenticated, async (req, res) => {
+    router.get('/auth/openid/config', this.isAuthenticated, async (req, res) => {
       if (!req.user.isAdminOrUp) {
         Logger.error(`[Auth] Non-admin user "${req.user.username}" attempted to get issuer config`)
         return res.sendStatus(403)
@@ -484,8 +470,11 @@ class Auth {
      * Use ?allDevices=1 to destroy every session for this user instead of just the current one
      */
     router.post('/logout', async (req, res) => {
-      // Refresh token be alternatively be sent in the header
-      const refreshToken = req.cookies.refresh_token || req.headers['x-refresh-token']
+      // Refresh token can also be sent in the header.
+      // cookie-parser turns a "j:" cookie into an object, which must not be queried as a token.
+      const cookieToken = req.cookies.refresh_token
+      const headerToken = req.headers['x-refresh-token']
+      const refreshToken = typeof cookieToken === 'string' ? cookieToken : typeof headerToken === 'string' ? headerToken : null
       const allDevices = req.query.allDevices === '1'
 
       // Clear refresh token cookie
