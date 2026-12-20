@@ -9,7 +9,7 @@
 # From STAGE 0 on this is the Dockerfile of audiobookshelf-client-react.
 
 ARG SERVER_REPO="Timtam/audiobookshelf"
-ARG SERVER_REF="v3"
+ARG SERVER_REF="master"
 ARG CLIENT_REPO="Timtam/audiobookshelf-client-react"
 ARG CLIENT_REF="master"
 
