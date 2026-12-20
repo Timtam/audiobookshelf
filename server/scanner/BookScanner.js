@@ -244,7 +244,7 @@ class BookScanner {
               })
               await media.addAuthor(newAuthor)
               Database.addAuthorToFilterData(libraryItemData.libraryId, newAuthor.name, newAuthor.id)
-              SocketAuthority.emitter('author_added', newAuthor.toOldJSON())
+              SocketAuthority.libraryEmitter('author_added', newAuthor.toOldJSON(), newAuthor.libraryId)
               libraryScan.addLog(LogLevel.DEBUG, `Updating book "${bookMetadata.title}" added new author "${authorName}"`)
               authorsUpdated = true
             }
@@ -649,7 +649,7 @@ class BookScanner {
         if (ba.author) {
           Database.addAuthorToFilterData(libraryItemData.libraryId, ba.author.name, ba.author.id)
           if (newAuthorNames.has(ba.author.name)) {
-            SocketAuthority.emitter('author_added', ba.author.toOldJSON())
+            SocketAuthority.libraryEmitter('author_added', ba.author.toOldJSON(), ba.author.libraryId)
           }
         }
       }
@@ -988,10 +988,14 @@ class BookScanner {
 
     if (!authors.length) return
 
-    SocketAuthority.emitter('authors_num_books_updated', {
-      libraryId,
-      authors
-    })
+    SocketAuthority.libraryEmitter(
+      'authors_num_books_updated',
+      {
+        libraryId,
+        authors
+      },
+      libraryId
+    )
   }
 
   /**
@@ -1032,7 +1036,7 @@ class BookScanner {
       bookAuthorsToRemove.forEach((authorId) => {
         Database.removeAuthorFromFilterData(libraryId, authorId)
         // TODO: Clients were expecting full author in payload but its unnecessary
-        SocketAuthority.emitter('author_removed', { id: authorId, libraryId })
+        SocketAuthority.libraryEmitter('author_removed', { id: authorId, libraryId }, libraryId)
       })
       scanLogger.addLog(LogLevel.INFO, `Removed ${bookAuthorsToRemove.length} authors`)
     }
@@ -1068,7 +1072,7 @@ class BookScanner {
 
       bookSeriesToRemove.forEach((seriesId) => {
         Database.removeSeriesFromFilterData(libraryId, seriesId)
-        SocketAuthority.emitter('series_removed', { id: seriesId, libraryId })
+        SocketAuthority.libraryEmitter('series_removed', { id: seriesId, libraryId }, libraryId)
       })
       scanLogger.addLog(LogLevel.INFO, `Removed ${bookSeriesToRemove.length} series`)
     }
